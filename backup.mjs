@@ -1,7 +1,7 @@
-import { amountIsValid, cents, dateIsValid, debt, debtIds, scheduleFor, utc, budgetCategories, repeatDateIsValid } from './model.mjs?v=0.1.5';
+import { amountIsValid, cents, dateIsValid, debt, debtIds, scheduleFor, utc, budgetCategories, repeatDateIsValid } from './model.mjs?v=0.1.6';
 
 export const backupApp = 'kalendar-deneg';
-export const backupVersion = 5;
+export const backupVersion = 6;
 
 export function planData(state) {
   return {
@@ -109,6 +109,7 @@ export function validatePlan(input) {
     amount(item.amount);
     date(item.date);
     if (item.kind !== undefined) requireValue(['expense', 'income', 'payment'].includes(item.kind));
+    if (item.autoReceive !== undefined) requireValue(typeof item.autoReceive === 'boolean');
     if (item.mandatory !== undefined) requireValue(typeof item.mandatory === 'boolean');
     if (item.repeat !== undefined) requireValue(['once', 'daily', 'weekly', 'monthly'].includes(item.repeat));
     if (item.repeatEnd) {
@@ -187,6 +188,7 @@ export function validatePlan(input) {
     object(edit);
     date(edit.date);
     amount(edit.amount);
+    if (edit.autoReceive !== undefined) requireValue(typeof edit.autoReceive === 'boolean');
     requireValue(Math.sign(edit.amount) === Math.sign(source.amount));
   }
   for (const [id, paidOn] of Object.entries(object(data.payments))) {
@@ -271,7 +273,7 @@ export function parseBackup(contents) {
   }
   object(backup);
   requireValue(backup.app === backupApp, 'Это не резервная копия «Календаря денег».');
-  requireValue([1, 2, 3, 4, backupVersion].includes(backup.schemaVersion), 'Версия резервной копии пока не поддерживается.');
+  requireValue([1, 2, 3, 4, 5, backupVersion].includes(backup.schemaVersion), 'Версия резервной копии пока не поддерживается.');
   requireValue(typeof backup.createdAt === 'string' && Number.isFinite(Date.parse(backup.createdAt)));
   object(backup.data);
   requireValue(Object.keys(planData({})).filter((key) => (backup.schemaVersion !== 1 || key !== 'budgets') && (backup.schemaVersion >= 3 || !['cancellations', 'operationChanges'].includes(key)) && (backup.schemaVersion >= 4 || key !== 'deletedOperations')).every((key) => Object.hasOwn(backup.data, key)), 'В копии отсутствует часть данных.');

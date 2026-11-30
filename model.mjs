@@ -461,9 +461,13 @@ export function forecast(state, month = firstMonth, scenario) {
 
   for (const date of [...days].sort()) {
     const isSnapshotDay = date === snapshot?.date;
+    const previousBalance = balance;
     if (isSnapshotDay) balance = cents(snapshot.amount);
-    const start = balance;
+    const start = previousBalance;
     const operations = events.get(date) ?? [];
+    const included = isSnapshotDay ? operations.filter((item) => item.settlement && includedInSnapshot(item.settlement, snapshot))
+      .reduce((sum, item) => sum + cents(item.amount), 0) : 0;
+    const reconciliation = isSnapshotDay ? cents(snapshot.amount) - previousBalance - included : 0;
     for (const item of operations) {
       const amount = cents(item.amount);
       if (date >= first) {
@@ -479,6 +483,7 @@ export function forecast(state, month = firstMonth, scenario) {
       ledger.set(date, {
         date, start: start / 100, balance: balance / 100, operations,
         references: references.get(date) ?? [], isSnapshotDay,
+        reconciliation: reconciliation / 100, snapshotAmount: isSnapshotDay ? snapshot.amount : null,
         payment: payment && { unpaid: payment.unpaid / 100, paid: payment.paid / 100 },
       });
     }

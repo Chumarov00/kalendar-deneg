@@ -1,10 +1,11 @@
-import { backupCounts, createBackup, parseBackup, planData, writeRestoredPlan } from './backup.mjs?v=0.1.5';
-import { canDeleteOperation, removeOperation, removeLoan } from './operations.mjs?v=0.1.5';
+import { backupCounts, createBackup, parseBackup, planData, writeRestoredPlan } from './backup.mjs?v=0.1.6';
+import { canDeleteOperation, removeOperation, removeLoan } from './operations.mjs?v=0.1.6';
+import { checkpointPlan, isAutomaticIncome, setIncomeManual, settleDueIncomes } from './reconciliation.mjs?v=0.1.6';
 import {
   actualBalance, amountIsValid, dateAt, dateIsValid, daysInMonth, debtIds, debtTerms, firstMonth,
   forecast, localDate, lockedScenario, maxDate, minDate, money, nextDay, scheduleFor, shiftMonth,
   utc, validExtensionDate, cents, loanDueDate, budgetCategories, monthlyBudget, cashEntries, canCancelPurchase, setPurchaseCancelled, dailyAllowance,
-} from './model.mjs?v=0.1.5';
+} from './model.mjs?v=0.1.6';
 
 const byId = (id) => document.getElementById(id);
 const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -168,7 +169,7 @@ function renderDetails(record) {
   const operations = byId('day-operations');
   operations.replaceChildren();
   const openingRow = appendText(operations, 'div', '', 'operation opening-row');
-  appendText(openingRow, 'dt', record.isSnapshotDay ? 'Введённый фактический остаток' : 'Остаток на начало дня');
+  appendText(openingRow, 'dt', 'Остаток по календарю на начало дня');
   applyMoney(appendText(openingRow, 'dd', ''), record.start);
   const current = new Map(scheduleFor(state, undefined, record.date.slice(0, 7)).map((item) => [item.id, item]));
   const displayed = new Map([...record.references, ...record.operations].map((item) => [item.id, item]));
@@ -188,6 +189,7 @@ function renderDetails(record) {
       const verb = item.amount > 0 ? 'Получено ' : 'Внесено ';
       appendText(name, 'small', verb + money(item.paidAmount) + ' · осталось ' + money(item.remaining), 'paid-label');
     }
+    if (isAutomaticIncome(item)) appendText(name, 'small', item.paidOn ? 'Учтено по дате дохода' : 'Учтётся автоматически в указанную дату');
     if (item.remaining && !item.cancelled) {
       const overdue = (item.category === 'Долги' || item.mandatory) && item.date < today;
       appendText(name, 'small', (overdue ? 'Просрочен · срок ' : 'По плану · ') + dayName.format(utc(item.date)), overdue ? 'overdue' : '');
@@ -216,6 +218,7 @@ function renderDetails(record) {
     if (state.payments[item.id]) {
       operationButton(actions, 'Изменить дату факта', 'paid', item);
       operationButton(actions, 'Вернуть в план', 'undo', item);
+      if (item.kind === 'income' && item.custom && !item.seriesId) operationButton(actions, 'Доход задержался', 'income-delayed', item);
     }
     if (canCancelPurchase(item)) operationButton(actions, 'Отменить покупку', 'cancel-purchase', item);
     for (const entry of state.installments[item.id] ?? []) {
@@ -224,6 +227,12 @@ function renderDetails(record) {
       const cancel = operationButton(history, 'Отменить взнос', 'undo-part', item);
       cancel.dataset.entry = entry.id;
     }
+  }
+  if (record.isSnapshotDay) {
+    const row = appendText(operations, 'div', '', 'operation reconciliation-row');
+    const title = appendText(row, 'dt', 'Корректировка прогноза по ручному остатку');
+    appendText(title, 'small', 'Вручную указано ' + money(record.snapshotAmount) + '. Корректировка показана отдельно от доходов и расходов.');
+    applyMoney(appendText(row, 'dd', ''), record.reconciliation, true);
   }
 }
 
@@ -428,6 +437,13 @@ function renderActual() {
     : 'Рассчитано по начальной сумме и отмеченным поступлениям и оплатам';
   byId('actual-date').textContent = expected;
   byId('actual-input-label').textContent = 'Уточнить остаток на сегодня, ' + dayName.format(utc(today)) + ' · необязательно';
+  const note = byId('actual-reconciliation');
+  note.hidden = !state.snapshot || state.snapshot.date > today;
+  if (!note.hidden) {
+    const record = forecast(state, state.snapshot.date.slice(0, 7)).ledger.get(state.snapshot.date);
+    note.textContent = 'Сверка ' + dailyDate(state.snapshot.date) + ': вручную указано ' + money(state.snapshot.amount)
+      + '. Корректировка прогноза в календаре ' + money(record.reconciliation) + '. Она показана отдельной строкой.';
+  }
   if (actual === null) {
     amount.textContent = '—';
     amount.classList.remove('negative');
@@ -480,6 +496,8 @@ function renderDebt() {
 }
 
 function render(focusDay = false) {
+  const addedIncomes = settleDueIncomes(state, today);
+  if (addedIncomes.length) persist('Доходы учтены автоматически по указанным датам. При задержке перенеси дату дохода.');
   const { ledger, summary } = forecast(state, state.month);
   byId('month-label').textContent = titleCase(monthName.format(utc(dateAt(state.month, 1))).replace(/\sг\.$/, ''));
   applyMoney(byId('closing'), summary.balance);
@@ -557,7 +575,10 @@ function updateExpenseStatus() {
   const isFuture = expenseDate.value > today;
   expenseStatus.options[0].disabled = isFuture;
   if (isFuture) expenseStatus.value = 'planned';
-  const includedApplies = expenseStatus.value === 'paid' && state.snapshot?.date === expenseDate.value;
+  const auto = expenseKind === 'income' && byId('income-auto').checked;
+  byId('expense-status-fields').hidden = auto;
+  const received = expenseStatus.value === 'paid' || (auto && !isFuture);
+  const includedApplies = received && state.snapshot?.date === expenseDate.value;
   byId('expense-included-label').hidden = !includedApplies;
   if (!includedApplies) expenseIncluded.checked = false;
 }
@@ -579,6 +600,8 @@ function openExpense(item, kind = 'expense') {
   expenseKind = item?.kind ?? kind;
   const config = operationKinds[expenseKind];
   expenseForm.reset();
+  byId('income-auto-fields').hidden = expenseKind !== 'income';
+  byId('income-auto').checked = item?.autoReceive !== false;
   byId('expense-template-fields').hidden = expenseKind !== 'expense';
   byId('expense-category-fields').hidden = expenseKind !== 'expense';
   byId('expense-name-label').textContent = config.name;
@@ -698,13 +721,7 @@ byId('balance-form').addEventListener('submit', (event) => {
   syncToday();
   const amount = actualInput.valueAsNumber;
   if (!amountIsValid(amount)) return;
-  state.snapshot = {
-    date: today, amount,
-    paidIds: scheduleFor(state).flatMap(cashEntries).filter(({ date }) => date === today).map(({ id }) => id),
-  };
-  actualInput.value = '';
-  persist('Остаток сохранён. Прогноз пересчитан.');
-  selectDay(today);
+  openReplacement('balance', { amount });
 });
 
 calendar.addEventListener('click', (event) => {
@@ -721,6 +738,13 @@ byId('day-operations').addEventListener('click', (event) => {
   const item = scheduleFor(state).find(({ id }) => id === button.dataset.operation);
   if (!item) return;
   const action = button.dataset.action;
+  if (action === 'income-delayed') {
+    openExpense(item);
+    expenseDate.value = nextDay(today) || today;
+    expenseStatus.value = 'planned';
+    updateExpenseStatus();
+    return;
+  }
   if (action === 'delete') {
     syncToday();
     openReplacement('delete', item);
@@ -745,6 +769,7 @@ byId('day-operations').addEventListener('click', (event) => {
     return;
   }
   if (button.dataset.action === 'undo') {
+    setIncomeManual(state, item);
     updatePayment(item.id, '');
     persist('Операция возвращена в план. Прогноз учитывает её как предстоящую.');
     render();
@@ -856,6 +881,7 @@ byId('expense-repeat').addEventListener('change', (event) => {
   if (event.target.value !== 'once') expenseStatus.value = 'planned';
 });
 expenseStatus.addEventListener('change', updateExpenseStatus);
+byId('income-auto').addEventListener('change', updateExpenseStatus);
 
 expenseForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -879,13 +905,15 @@ expenseForm.addEventListener('submit', (event) => {
   if (!dateIsValid(date) || !amountIsValid(amount, 0.01)) return;
 
   const id = editingExpense?.id ?? 'expense-' + crypto.randomUUID();
-  const paid = expenseStatus.value === 'paid';
+  const autoReceive = expenseKind === 'income' && byId('income-auto').checked;
+  const paid = expenseStatus.value === 'paid' || (autoReceive && date <= today);
   const previous = editingExpense;
   const planDate = state.installments[id]?.length ? date : paid && previous?.paidOn && previous.paidOn !== previous.date ? previous.date : date;
   const config = operationKinds[expenseKind];
   const category = expenseKind === 'expense' ? expenseCategory.value : config.category;
   const signedAmount = expenseKind === 'income' ? amount : -amount;
   const expense = { id, title, category, amount: signedAmount, date: planDate, kind: expenseKind, mandatory: expenseKind === 'payment',
+    ...(expenseKind === 'income' ? { autoReceive } : {}),
     repeat: !editingExpense && expenseKind !== 'income' ? byId('expense-repeat').value : editingExpense?.repeat ?? 'once',
     repeatEnd: !editingExpense ? byId('expense-repeat-end').value : editingExpense.repeatEnd ?? '',
   };
@@ -1201,7 +1229,8 @@ function openReplacement(mode, item = null, scope = 'once') {
     const previous = window.localStorage.getItem(rollbackKey);
     if (mode === 'undo' && !previous) return;
     const deletingLoan = mode === 'delete-loan';
-    const data = deletingLoan ? removeLoan(state, item.id) : mode === 'delete' ? removeOperation(state, item.id, scope)
+    const balancing = mode === 'balance';
+    const data = balancing ? checkpointPlan(state, today, item.amount) : deletingLoan ? removeLoan(state, item.id) : mode === 'delete' ? removeOperation(state, item.id, scope)
       : mode === 'reset' ? emptyPlan : parseBackup(previous).data;
     // Capture both browser and in-memory data so a pending confirmation cannot overwrite newer edits.
     pendingReplacement = {
@@ -1210,7 +1239,7 @@ function openReplacement(mode, item = null, scope = 'once') {
     };
     byId('delete-scope-fields').hidden = mode !== 'delete' || !item?.seriesId;
     byId('delete-scope').value = scope;
-    byId('reset-title').textContent = deletingLoan ? 'Удалить заём?' : mode === 'delete' ? 'Удалить операцию?'
+    byId('reset-title').textContent = balancing ? 'Сверить фактический остаток?' : deletingLoan ? 'Удалить заём?' : mode === 'delete' ? 'Удалить операцию?'
       : mode === 'reset' ? 'Сбросить все данные?' : 'Вернуть предыдущие данные?';
     let description = mode === 'reset'
       ? 'Очистятся операции за все даты, займы, оплаты, шаблоны, бюджеты и введённый остаток. Откроется пустой календарь на сегодня с нулевым прогнозом. Тестовый пример будет выключен.'
@@ -1245,9 +1274,16 @@ function openReplacement(mode, item = null, scope = 'once') {
       if (before !== null && before !== after) description += ' Расчётный остаток: ' + money(before) + ' → ' + money(after) + '.';
       description += ' Это удаление ошибочной записи, а не погашение займа. Если деньги действительно получены или потрачены, проверь «Сколько сейчас есть».';
     }
+    if (balancing) {
+      const currentCash = actualBalance(state, today);
+      const difference = (cents(item.amount) - cents(currentCash)) / 100;
+      description = 'Расчётный остаток сейчас: ' + money(currentCash) + '. Фактически у тебя: ' + money(item.amount)
+        + '. Изменение расчётного остатка: ' + money(difference)
+        + '. Укажи полную сумму, которая уже есть на счетах и наличными, включая поступления за сегодня. Доходы по дате и уже отмеченные оплаты повторно прибавляться или списываться не будут. Корректировка прогноза появится отдельной строкой в календаре.';
+    }
     byId('reset-description').textContent = description;
-    byId('confirm-reset').textContent = deletingLoan ? 'Удалить заём' : mode === 'delete' ? scope === 'series' ? 'Удалить всю серию' : 'Удалить операцию' : mode === 'reset' ? 'Сбросить данные' : 'Вернуть данные';
-    byId('confirm-reset').classList.toggle('danger-button', mode !== 'undo');
+    byId('confirm-reset').textContent = balancing ? 'Подтвердить остаток' : deletingLoan ? 'Удалить заём' : mode === 'delete' ? scope === 'series' ? 'Удалить всю серию' : 'Удалить операцию' : mode === 'reset' ? 'Сбросить данные' : 'Вернуть данные';
+    byId('confirm-reset').classList.toggle('danger-button', mode !== 'undo' && !balancing);
     byId('reset-error').hidden = true;
     if (!resetDialog.open) resetDialog.showModal();
   } catch (error) {
@@ -1285,14 +1321,16 @@ byId('confirm-reset').addEventListener('click', () => {
   }
   resetDialog.close();
   syncToday();
-  showLoadedPlan(data, mode === 'delete-loan'
+  showLoadedPlan(data, mode === 'balance'
+    ? 'Фактический остаток подтверждён. Корректировка показана в календаре, доходы и оплаты учтены один раз.'
+    : mode === 'delete-loan'
     ? 'Заём удалён вместе с платежами и переносами. Расчёты обновлены. Можно нажать «Вернуть предыдущие данные».'
     : mode === 'delete'
     ? 'Операция удалена. Прогноз и дневной лимит пересчитаны. Можно нажать «Вернуть предыдущие данные».'
     : mode === 'reset'
     ? 'Данные сброшены. Можно начать новый тест или нажать «Вернуть предыдущие данные».'
     : 'Предыдущие данные возвращены. Заменённый набор тоже можно вернуть этой кнопкой.');
-  byId(mode === 'reset' ? 'reset-data' : 'undo-import').focus({ preventScroll: true });
+  byId(mode === 'balance' ? 'actual-input' : mode === 'reset' ? 'reset-data' : 'undo-import').focus({ preventScroll: true });
 });
 updateUndoRestore();
 

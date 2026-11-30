@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Календарь доходов, расходов и платежей по долгам.">
   <title>Календарь денег</title>
-  <link rel="stylesheet" href="./style.css?v=0.1.5">
+  <link rel="stylesheet" href="./style.css?v=0.1.6">
 </head>
 <body>
   <header class="topbar">
     <div class="wrap topbar-inner">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Календарь денег</div>
-      <span class="release-version">Тестовая версия 0.1.5</span>
+      <span class="release-version">Тестовая версия 0.1.6</span>
       <span class="test-badge" id="test-badge"><i aria-hidden="true"></i> Тестовые данные</span>
     </div>
   </header>
@@ -35,6 +35,7 @@
         <h2 id="actual-label">Сколько денег сейчас</h2>
         <p class="subtle" id="actual-date"></p>
         <strong id="actual-amount" aria-live="polite">—</strong>
+        <p class="subtle" id="actual-reconciliation" hidden></p>
       </div>
       <form id="balance-form" class="current-form">
         <label for="actual-input" id="actual-input-label">Уточнить остаток на сегодня · необязательно</label>
@@ -42,7 +43,7 @@
           <div class="opening-field"><input type="number" id="actual-input" min="-1000000000" max="1000000000" step="0.01" inputmode="decimal" required><span aria-hidden="true">₽</span></div>
           <button type="submit" class="primary">Сохранить</button>
         </div>
-        <p id="actual-help" class="subtle">Расчёт работает по календарю без ручного ввода. Если сумма отличается от денег на счетах и наличными, укажи фактический остаток — дальнейший расчёт продолжится с него. Доходы отмечай как полученные, а расходы — как оплаченные.</p>
+        <p id="actual-help" class="subtle">Доходы учитываются автоматически в указанную дату. При задержке перенеси дату дохода. Ручной остаток — это сумма, которая уже есть на счетах и наличными; после подтверждения она станет новой опорной суммой. Корректировка будет видна в календаре.</p>
       </form>
     </section>
     <p id="save-status" class="status" role="status" hidden></p>
@@ -79,7 +80,7 @@
         <summary>Как считается лимит</summary>
         <p>Выбери 30, 60 или 90 дней. Система проверяет остаток на каждую дату, учитывает текущие деньги, все поступления, платежи, запланированные траты и резервы внутри этого периода. Лимит ограничивает самый трудный день, даже если итоговый остаток периода положительный.</p>
         <p>Пример: сейчас 1 000 ₽, через 5 дней доход 1 000 ₽, через 2 дня платёж 500 ₽, а через 10 дней ещё платёж 1 000 ₽. На дополнительные траты за 30 дней остаётся 500 ₽ — лимит 16,66 ₽ в день.</p>
-        <p>Доходы с прошедшей датой и неполученный доход за сегодня не считаются доступными деньгами. Отмечай получение доходов и оплату расходов, меняй дату при задержке — расчёт обновится. Лимит работает и без будущих поступлений.</p>
+        <p>Обычные доходы по умолчанию учитываются автоматически в указанную дату. При задержке перенеси дату. Если выключить автоучёт, доход войдёт в доступные деньги только после отметки получения. Расходы отмечаются как оплаченные вручную. Лимит работает и без будущих поступлений.</p>
         <p>Сумма указана дополнительно к тратам в календаре. Если даже без дополнительных покупок денег не хватает, появится нулевой лимит с датой и суммой нехватки. Расчёт защищает выбранный период по внесённым данным.</p>
       </details>
     </section>
@@ -268,11 +269,17 @@
             <p class="subtle">Оставь пустой, чтобы повторять без даты окончания. Каждая дата учитывается отдельно.</p>
           </div>
         </div>
-        <label for="expense-status">Статус</label>
-        <select id="expense-status">
-          <option value="paid">Уже потратил</option>
-          <option value="planned">В плане</option>
-        </select>
+        <div id="income-auto-fields" hidden>
+          <label class="checkbox-label"><input id="income-auto" type="checkbox" checked> Автоматически учитывать в указанную дату</label>
+          <p class="subtle">Когда наступит дата, доход войдёт в расчёт. Если поступление задержится, перенеси дату. Можно выключить автоучёт и отмечать получение вручную.</p>
+        </div>
+        <div id="expense-status-fields">
+          <label for="expense-status">Статус</label>
+          <select id="expense-status">
+            <option value="paid">Уже потратил</option>
+            <option value="planned">В плане</option>
+          </select>
+        </div>
         <label id="expense-included-label" class="checkbox-label" hidden><input type="checkbox" id="expense-included"> Эта трата уже учтена в сохранённом остатке</label>
       </div>
       <div class="form-actions">
@@ -348,13 +355,13 @@
     </div>
   </dialog>
   <footer class="wrap testing-footer">
-    <div><strong>Помоги улучшить календарь</strong><p>Тестовая версия 0.1.5 · Записи сохраняются только в твоём браузере.</p></div>
+    <div><strong>Помоги улучшить календарь</strong><p>Тестовая версия 0.1.6 · Записи сохраняются только в твоём браузере.</p></div>
     <div class="form-actions">
       <a class="secondary" href="https://github.com/Chumarov00/kalendar-deneg/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer">Сообщить об ошибке</a>
       <a class="secondary" href="https://github.com/Chumarov00/kalendar-deneg/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer">Предложить улучшение</a>
     </div>
     <p>Для отправки нужен аккаунт GitHub. Опиши действия, ожидаемый результат и результат на экране. Укажи телефон и браузер. Обращения публичные: используй примерные суммы и скрывай личные данные на скриншотах.</p>
   </footer>
-  <script type="module" src="./app.mjs?v=0.1.5"></script>
+  <script type="module" src="./app.mjs?v=0.1.6"></script>
 </body>
 </html>
