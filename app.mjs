@@ -1,11 +1,11 @@
-import { backupCounts, createBackup, parseBackup, planData, writeRestoredPlan } from './backup.mjs?v=0.1.6';
-import { canDeleteOperation, removeOperation, removeLoan } from './operations.mjs?v=0.1.6';
-import { checkpointPlan, isAutomaticIncome, setIncomeManual, settleDueIncomes } from './reconciliation.mjs?v=0.1.6';
+import { backupCounts, createBackup, parseBackup, planData, writeRestoredPlan } from './backup.mjs?v=0.1.7';
+import { canDeleteOperation, removeOperation, removeLoan } from './operations.mjs?v=0.1.7';
+import { checkpointPlan, isAutomaticIncome, setIncomeManual, settleDueIncomes } from './reconciliation.mjs?v=0.1.7';
 import {
   actualBalance, amountIsValid, dateAt, dateIsValid, daysInMonth, debtIds, debtTerms, firstMonth,
   forecast, localDate, lockedScenario, maxDate, minDate, money, nextDay, scheduleFor, shiftMonth,
   utc, validExtensionDate, cents, loanDueDate, budgetCategories, monthlyBudget, cashEntries, canCancelPurchase, setPurchaseCancelled, dailyAllowance,
-} from './model.mjs?v=0.1.6';
+} from './model.mjs?v=0.1.7';
 
 const byId = (id) => document.getElementById(id);
 const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -114,7 +114,11 @@ function buildDayButton(record) {
   const paymentLabel = payment?.unpaid
     ? 'К оплате ' + money(payment.unpaid)
     : 'Оплачено ' + money(payment?.paid ?? 0);
-  const dayLabel = dayName.format(date) + ', остаток ' + money(record.balance);
+  const currentDay = record.date === today;
+  const displayedBalance = currentDay ? actualBalance(state, today) : record.balance;
+  const dayLabel = dayName.format(date) + (currentDay
+    ? ', сейчас ' + money(displayedBalance) + ', прогноз на конец дня ' + money(record.balance)
+    : ', остаток ' + money(record.balance));
   button.setAttribute('aria-label', payment ? dayLabel + ', ' + paymentLabel : dayLabel);
   if (record.date === today) button.setAttribute('aria-current', 'date');
   const hasIncome = record.operations.some(({ amount }) => amount > 0);
@@ -138,7 +142,7 @@ function buildDayButton(record) {
     marker.setAttribute('aria-hidden', 'true');
     button.title = paymentLabel;
   }
-  applyMoney(appendText(button, 'span', '', 'calendar-value'), record.balance);
+  applyMoney(appendText(button, 'span', '', 'calendar-value'), displayedBalance);
   return button;
 }
 
@@ -159,7 +163,13 @@ function renderDetails(record) {
   const date = utc(record.date);
   byId('day-label').textContent = dayName.format(date) + (record.date === today ? ' · сегодня' : '');
   byId('day-weekday').textContent = weekdayName.format(date);
-  applyMoney(byId('day-balance'), record.balance);
+  const currentDay = record.date === today;
+  byId('balance-label').textContent = currentDay ? 'Сейчас есть' : 'Прогноз на конец дня';
+  applyMoney(byId('day-balance'), currentDay ? actualBalance(state, today) : record.balance);
+  const projection = byId('day-projection');
+  projection.hidden = !currentDay;
+  projection.classList.toggle('negative', record.balance < 0);
+  projection.textContent = 'Прогноз на конец дня с учётом планов: ' + money(record.balance);
   const unpaid = byId('day-payment-due');
   const paid = byId('day-payment-paid');
   unpaid.hidden = !record.payment?.unpaid;
@@ -309,6 +319,10 @@ function buildBudgetCards() {
     const error = appendText(card, 'p', 'Укажи сумму от 0 до 1 000 000 000 ₽ с точностью до копейки.', 'input-error');
     error.id = 'budget-error-' + key;
     error.hidden = true;
+    const split = appendText(card, 'button', 'Распределить по дням', 'text-button');
+    split.type = 'button';
+    split.id = 'split-' + key;
+    split.addEventListener('click', () => openSplit(key));
     const details = appendText(card, 'dl', '', 'budget-values');
     for (const [field, name] of [['spent', 'Потрачено'], ['remaining', 'Осталось'], ['planned', 'Ещё по плану'], ['afterPlans', 'После плановых трат']]) {
       const row = appendText(details, 'div', '');
@@ -348,6 +362,82 @@ function renderBudget(closing) {
     : 'По текущему календарю до резерва не хватает ' + money((cents(reserve) - cents(closing)) / 100) + '.';
   reserveStatus.classList.toggle('negative', reserve !== undefined && closing < reserve);
 }
+
+const splitDialog = byId('split-dialog');
+const splitForm = byId('split-form');
+let splitBudget;
+function openSplit(key) {
+  syncToday();
+  const input = byId('budget-' + key);
+  if (!input.reportValidity()) return;
+  splitBudget = monthlyBudget(state, state.month).find(row => row.key === key);
+  splitForm.reset();
+  byId('split-title').value = splitBudget.category + ' · бюджет';
+  byId('split-heading').textContent = splitBudget.label + ' · распределить бюджет';
+  const available = Math.max(0, splitBudget.afterPlans ?? 0);
+  byId('split-available').textContent = 'Свободно после оплат и планов за выбранный месяц: ' + money(available);
+  byId('split-amount').max = available;
+  byId('split-amount').value = available || '';
+  const start = byId('split-start');
+  start.min = today > dateAt(state.month, 1) ? today : dateAt(state.month, 1);
+  start.max = dateAt(state.month, daysInMonth(state.month));
+  start.value = start.min;
+  previewSplit();
+  splitDialog.showModal();
+}
+
+function previewSplit() {
+  const preview = byId('split-preview');
+  const save = byId('split-save');
+  save.disabled = true;
+  const fail = message => { preview.textContent = message; return null; };
+  const period = byId('split-period').value;
+  const step = byId('split-step').value;
+  for (const [field, custom] of [['split-days', period === 'custom'], ['split-every', step === 'custom']]) {
+    const input = byId(field);
+    input.disabled = input.parentElement.hidden = !custom;
+  }
+  const start = byId('split-start');
+  if (start.max < today) return fail('Выбери текущий или будущий месяц в календаре.');
+  if (!splitBudget.limit) return fail('Сначала укажи план на месяц в карточке бюджета.');
+  if (splitBudget.afterPlans <= 0) return fail('Весь бюджет уже распределён или потрачен.');
+  if (!splitForm.checkValidity()) return fail('Проверь дату, интервал и сумму. Нельзя распределить больше свободного остатка.');
+  const days = period === 'month' ? (utc(start.max) - utc(start.value)) / 86400000 + 1
+    : period === 'custom' ? byId('split-days').valueAsNumber : 30;
+  const interval = step === 'custom' ? byId('split-every').valueAsNumber : Number(step);
+  const count = Math.ceil(days / interval);
+  const total = cents(byId('split-amount').valueAsNumber);
+  if (total < count) return fail('На каждую дату нужна хотя бы одна копейка.');
+  const rows = [];
+  let date = start.value;
+  for (let i = 0; i < days; i++, date = nextDay(date)) {
+    if (!date) return fail('Срок выходит за пределы календаря.');
+    if (i % interval === 0) rows.push({ date, amount: (Math.floor(total / count) + (rows.length < total % count ? 1 : 0)) / 100 });
+  }
+  preview.replaceChildren();
+  appendText(preview, 'strong', 'Трат: ' + count + ' · всего ' + money(total / 100));
+  if (rows.at(-1).date > start.max) appendText(preview, 'p', 'Часть трат пройдёт в следующем месяце. Вся сумма резервируется из выбранного бюджета.', 'subtle');
+  const list = appendText(preview, 'div', '', 'split-list');
+  for (const row of rows) appendText(list, 'div', dailyDate(row.date) + ' · ' + money(row.amount));
+  save.disabled = false;
+  return rows;
+}
+splitForm.addEventListener('input', previewSplit);
+byId('split-cancel').onclick = () => splitDialog.close();
+splitForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!splitDialog.open) return;
+  const rows = previewSplit();
+  if (!rows) return;
+  const entries = rows.map(({ date, amount }) => ({
+    id: 'expense-' + crypto.randomUUID(), title: byId('split-title').value.trim() || splitBudget.category,
+    budgetMonth: state.month, category: splitBudget.category, kind: 'expense', mandatory: false, repeat: 'once', date, amount: -amount,
+  }));
+  state.customExpenses.push(...entries);
+  persist('Плановые траты добавлены: ' + entries.length + '.');
+  splitDialog.close();
+  render();
+});
 
 buildBudgetCards();
 byId('budget-cards').setAttribute('aria-live', 'polite');
@@ -912,7 +1002,7 @@ expenseForm.addEventListener('submit', (event) => {
   const config = operationKinds[expenseKind];
   const category = expenseKind === 'expense' ? expenseCategory.value : config.category;
   const signedAmount = expenseKind === 'income' ? amount : -amount;
-  const expense = { id, title, category, amount: signedAmount, date: planDate, kind: expenseKind, mandatory: expenseKind === 'payment',
+  const expense = { ...(previous?.budgetMonth ? { budgetMonth: previous.budgetMonth } : {}), id, title, category, amount: signedAmount, date: planDate, kind: expenseKind, mandatory: expenseKind === 'payment',
     ...(expenseKind === 'income' ? { autoReceive } : {}),
     repeat: !editingExpense && expenseKind !== 'income' ? byId('expense-repeat').value : editingExpense?.repeat ?? 'once',
     repeatEnd: !editingExpense ? byId('expense-repeat-end').value : editingExpense.repeatEnd ?? '',
@@ -1106,7 +1196,7 @@ function updateUndoRestore() {
   }
 }
 
-function showLoadedPlan(data, message) {
+function showLoadedPlan(data, message, selectedDate = today) {
   Object.assign(state, data);
   actualInput.value = '';
   openingInput.value = state.opening;
@@ -1119,7 +1209,7 @@ function showLoadedPlan(data, message) {
   byId('save-status').textContent = message;
   byId('save-status').hidden = false;
   updateUndoRestore();
-  selectDay(today);
+  selectDay(selectedDate);
 }
 
 byId('export-backup').addEventListener('click', () => {
@@ -1319,6 +1409,7 @@ byId('confirm-reset').addEventListener('click', () => {
     byId('reset-error').hidden = false;
     return;
   }
+  const selectedDate = state.selected;
   resetDialog.close();
   syncToday();
   showLoadedPlan(data, mode === 'balance'
@@ -1329,7 +1420,8 @@ byId('confirm-reset').addEventListener('click', () => {
     ? 'Операция удалена. Прогноз и дневной лимит пересчитаны. Можно нажать «Вернуть предыдущие данные».'
     : mode === 'reset'
     ? 'Данные сброшены. Можно начать новый тест или нажать «Вернуть предыдущие данные».'
-    : 'Предыдущие данные возвращены. Заменённый набор тоже можно вернуть этой кнопкой.');
+    : 'Предыдущие данные возвращены. Заменённый набор тоже можно вернуть этой кнопкой.',
+    ['delete', 'delete-loan', 'undo'].includes(mode) ? selectedDate : today);
   byId(mode === 'balance' ? 'actual-input' : mode === 'reset' ? 'reset-data' : 'undo-import').focus({ preventScroll: true });
 });
 updateUndoRestore();

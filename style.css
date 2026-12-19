@@ -242,3 +242,6 @@ dialog .form-actions{margin-top:15px}
 .testing-footer>p{flex-basis:100%}
 .testing-footer a{text-decoration:none;display:inline-flex;align-items:center;min-height:40px;font-size:14px}
 @media(max-width:580px){.release-version{margin-left:0}.testing-footer .form-actions{width:100%}.testing-footer a{min-height:44px}}
+.budget-card button{display:block;margin-top:9px}
+.split-list{max-height:17vh;overflow:auto;margin-top:8px;font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
+#split-preview{background:#f4f7ee;padding:12px;border-radius:10px;font-size:14px}

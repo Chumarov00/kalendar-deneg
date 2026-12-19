@@ -1,5 +1,5 @@
-import { amountIsValid, cashEntries, dateIsValid, scheduleFor } from './model.mjs?v=0.1.6';
-import { planData, validatePlan } from './backup.mjs?v=0.1.6';
+import { amountIsValid, cashEntries, dateIsValid, scheduleFor } from './model.mjs?v=0.1.7';
+import { planData, validatePlan } from './backup.mjs?v=0.1.7';
 
 export const isAutomaticIncome = (item) => item?.kind === 'income' && item.amount > 0
   && !item.loanId && item.autoReceive !== false;

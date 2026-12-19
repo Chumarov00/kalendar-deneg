@@ -504,9 +504,11 @@ export function monthlyBudget(state, month) {
     if (item.amount >= 0 || !totals.has(item.category)) continue;
     const total = totals.get(item.category);
     for (const payment of cashEntries(item)) {
-      if (payment.date.slice(0, 7) === month) total.spent -= cents(payment.amount);
+      if ((item.budgetMonth ?? payment.date.slice(0, 7)) === month) total.spent -= cents(payment.amount);
     }
-    if (!item.cancelled && item.date.slice(0, 7) === month) total.planned += cents(item.remaining);
+    if (!item.cancelled && (item.budgetMonth ?? item.date.slice(0, 7)) === month) {
+      total.planned += cents(item.remaining);
+    }
   }
   return budgetCategories.map((category) => {
     const total = totals.get(category.category);

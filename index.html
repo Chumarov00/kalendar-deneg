@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Календарь доходов, расходов и платежей по долгам.">
   <title>Календарь денег</title>
-  <link rel="stylesheet" href="./style.css?v=0.1.6">
+  <link rel="stylesheet" href="./style.css?v=0.1.7">
 </head>
 <body>
   <header class="topbar">
     <div class="wrap topbar-inner">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Календарь денег</div>
-      <span class="release-version">Тестовая версия 0.1.6</span>
+      <span class="release-version">Тестовая версия 0.1.7</span>
       <span class="test-badge" id="test-badge"><i aria-hidden="true"></i> Тестовые данные</span>
     </div>
   </header>
@@ -147,15 +147,16 @@
           </div>
         </div>
         <div id="calendar"></div>
-        <div class="legend"><span><b class="payment-marker due" aria-hidden="true">!</b>К оплате</span><span><b class="payment-marker paid" aria-hidden="true">✓</b>Оплачено</span><span><i class="green-dot"></i>Поступление</span><span><i class="red-dot"></i>Нехватка денег</span><span><i class="today-dot"></i>Сегодня</span><span>Суммы на конец дня</span></div>
+        <div class="legend"><span><b class="payment-marker due" aria-hidden="true">!</b>К оплате</span><span><b class="payment-marker paid" aria-hidden="true">✓</b>Оплачено</span><span><i class="green-dot"></i>Поступление</span><span><i class="red-dot"></i>Нехватка денег</span><span><i class="today-dot"></i>Сегодня</span><span>Сегодня — деньги сейчас, остальные дни — прогноз на конец дня</span></div>
       </section>
 
       <aside class="stack" aria-label="Подробности дня и сценарии">
         <section class="panel details" aria-labelledby="day-label">
           <div class="section-head"><h2 id="day-label"></h2><span id="day-weekday"></span></div>
           <div class="day-balance" aria-live="polite">
-            <span>Прогноз на конец дня</span>
+            <span id="balance-label">Прогноз на конец дня</span>
             <strong id="day-balance"></strong>
+            <span id="day-projection" hidden></span>
           </div>
           <div class="day-payment" aria-live="polite">
             <p class="due" id="day-payment-due" hidden></p>
@@ -218,6 +219,28 @@
         <button class="primary" type="submit">Сохранить</button>
         <button class="secondary" id="cancel-operation" type="button">Отмена</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="split-dialog" aria-labelledby="split-heading">
+    <form id="split-form">
+      <h2 id="split-heading"></h2>
+      <p class="subtle" id="split-available"></p>
+      <div class="dialog-fields expense-fields">
+        <label for="split-title">Название траты</label><input id="split-title" type="text" maxlength="100" placeholder="Например, топливо">
+        <label for="split-amount">Сумма для распределения, ₽</label>
+        <input id="split-amount" type="number" step="0.01" min="0.01" inputmode="decimal" required>
+        <label for="split-start">Первая трата</label>
+        <input id="split-start" type="date" required>
+        <label for="split-period">Период</label>
+        <select id="split-period"><option value="month">До конца месяца</option><option value="30">30 дней</option><option value="custom">Свой срок</option></select>
+        <div id="duration-fields" hidden><label for="split-days">Количество дней (1–30)</label><input id="split-days" type="number" min="1" max="30" value="30" required></div>
+        <label for="split-step">Как часто планировать траты</label>
+        <select id="split-step"><option value="1">Каждый день</option><option value="7">Каждую неделю</option><option value="custom">Свой интервал</option></select>
+        <div id="step-fields" hidden><label for="split-every">Интервал в днях (1–30)</label><input id="split-every" type="number" min="1" max="30" value="3" required></div>
+      </div>
+      <p class="subtle">В календаре появятся плановые траты. Когда заплатишь, отметь их как оплаченные. Деньги сейчас не спишутся.</p>
+      <div id="split-preview" aria-live="polite"></div>
+      <div class="form-actions"><button class="primary" id="split-save">Добавить в календарь</button><button type="button" class="secondary" id="split-cancel">Отмена</button></div>
     </form>
   </dialog>
   <dialog id="expense-dialog" aria-labelledby="expense-heading">
@@ -355,13 +378,13 @@
     </div>
   </dialog>
   <footer class="wrap testing-footer">
-    <div><strong>Помоги улучшить календарь</strong><p>Тестовая версия 0.1.6 · Записи сохраняются только в твоём браузере.</p></div>
+    <div><strong>Помоги улучшить календарь</strong><p>Тестовая версия 0.1.7 · Записи сохраняются только в твоём браузере.</p></div>
     <div class="form-actions">
       <a class="secondary" href="https://github.com/Chumarov00/kalendar-deneg/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer">Сообщить об ошибке</a>
       <a class="secondary" href="https://github.com/Chumarov00/kalendar-deneg/issues/new?template=feature_request.yml" target="_blank" rel="noopener noreferrer">Предложить улучшение</a>
     </div>
     <p>Для отправки нужен аккаунт GitHub. Опиши действия, ожидаемый результат и результат на экране. Укажи телефон и браузер. Обращения публичные: используй примерные суммы и скрывай личные данные на скриншотах.</p>
   </footer>
-  <script type="module" src="./app.mjs?v=0.1.6"></script>
+  <script type="module" src="./app.mjs?v=0.1.7"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { amountIsValid, cents, dateIsValid, debt, debtIds, scheduleFor, utc, budgetCategories, repeatDateIsValid } from './model.mjs?v=0.1.6';
+import { amountIsValid, cents, dateIsValid, debt, debtIds, scheduleFor, utc, budgetCategories, repeatDateIsValid } from './model.mjs?v=0.1.7';
 
 export const backupApp = 'kalendar-deneg';
 export const backupVersion = 6;
@@ -106,6 +106,7 @@ export function validatePlan(input) {
     identifier(item.id);
     text(item.title);
     text(item.category);
+    if (item.budgetMonth !== undefined) requireValue(typeof item.budgetMonth === 'string' && dateIsValid(item.budgetMonth + '-01'));
     amount(item.amount);
     date(item.date);
     if (item.kind !== undefined) requireValue(['expense', 'income', 'payment'].includes(item.kind));
